@@ -5,9 +5,10 @@ const epicGames = {
   clickInterval: null,
 
   init() {
-    this.scrapeInitialDOM();
     this.hookFetch();
     this.hookXHR();
+    this.scrapeInitialDOM();
+    this.fetchInitialPage();
     this.startAutoClick();
   },
 
@@ -19,7 +20,7 @@ const epicGames = {
 
     while ((match = regex.exec(text)) !== null) {
       const title = match[1].trim();
-      if (title && !this.gameTitles.has(title)) {
+      if (title && !/and\s+\d+\s+more$/i.test(title) && !this.gameTitles.has(title)) {
         this.gameTitles.add(title);
         count++;
       }
@@ -29,6 +30,7 @@ const epicGames = {
 
   hookFetch() {
     const originalFetch = window.fetch;
+    this.originalFetch = originalFetch;
     window.fetch = (input, init) => {
       const url = (typeof input === 'string' ? input : input.url) || '';
       const promise = originalFetch(input, init);
@@ -52,6 +54,34 @@ const epicGames = {
 
       return promise;
     };
+  },
+
+  async fetchInitialPage() {
+    const historyPath = '/account/v2/payment/ajaxGetOrderHistory';
+    const request = performance
+      .getEntriesByType('resource')
+      .find(entry => entry.name.includes(historyPath));
+    const url = request
+      ? request.name
+      : `${window.location.origin}${historyPath}?count=10&sortDir=DESC&sortBy=DATE&locale=en-US`;
+
+    this.pendingRequests++;
+    try {
+      const response = await this.originalFetch.call(window, url, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const data = await response.json();
+      if (!data || !Array.isArray(data.orders)) {
+        throw new Error('Unexpected order-history response format');
+      }
+
+      this.onResponse(data.orders);
+    } catch (error) {
+      console.error('[Progress] Failed to capture the initial order-history page:', error);
+    } finally {
+      this.pendingRequests--;
+      this.checkDone();
+    }
   },
 
   hookXHR() {
@@ -112,15 +142,16 @@ const epicGames = {
 
   onResponse(orders = []) {
     let newCount = 0;
-    orders.forEach(order =>
+    orders.forEach(order => {
+      if (!Array.isArray(order?.items)) return;
       order.items.forEach(item => {
-        const title = item.description.trim();
+        const title = typeof item?.description === 'string' ? item.description.trim() : '';
         if (title && !this.gameTitles.has(title)) {
           this.gameTitles.add(title);
           newCount++;
         }
-      })
-    );
+      });
+    });
     if (newCount > 0) {
       console.log(`[Progress] +${newCount} new, total ${this.gameTitles.size}`);
     } else {
