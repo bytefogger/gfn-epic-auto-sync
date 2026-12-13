@@ -13,9 +13,10 @@ const POST_CONTINUE_DONE_TIMEOUT_MS = 30000;
 
 let stopFlag = false;
 
-const syncedGames    = [];
-const skippedGames   = [];
-const nameMismatches = [];
+const addedGames = [];
+const alreadySyncedGames = [];
+const skippedGames = [];
+const unmatchedGames = [];
 
 // Helper: robust visibility check for animated elements
 const isVisible = (el) => el && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -127,7 +128,7 @@ let gfn = {
         const epicVariant = match.variants.find(v => v.appStore === "EPIC");
         if (epicVariant.gfn.library.status !== "NOT_OWNED") {
           console.log(`[GFN] ℹ️ "${match.title}" is already owned/synced`);
-          syncedGames.push(match.title);
+          alreadySyncedGames.push({ title: match.title, details: "Already owned/synced" });
           return this.searchNext();
         }
         const idx = items.indexOf(match);
@@ -149,7 +150,7 @@ let gfn = {
 
     if (!targetCard) {
       console.warn(`[GFN] ❌ Could not find a UI card matching "${title}"`);
-      skippedGames.push(title);
+      unmatchedGames.push({ title, details: "No matching game card found" });
       return this.searchNext();
     }
 
@@ -186,7 +187,7 @@ let gfn = {
 
     if (!epicChipEl && !moreBtn) {
         console.error(`[GFN] ❌ Panel didn't open or couldn't find store controls for "${title}"`);
-        skippedGames.push(title);
+        skippedGames.push({ title, reason: "Game panel did not expose store controls" });
         return this.searchNext();
     }
 
@@ -237,12 +238,12 @@ let gfn = {
                      await new Promise(r => setTimeout(r, STORE_SWITCH_SETTLE_DELAY_MS));
                  } else {
                      console.error(`[GFN] ❌ Epic entry missing in sub-menu list`);
-                     skippedGames.push(title);
+                     skippedGames.push({ title, reason: "Epic store option was missing from the submenu" });
                      return this.searchNext();
                  }
              } else {
                  console.error(`[GFN] ❌ "Change game store" menu missing and Epic not found.`);
-                 skippedGames.push(title);
+                 skippedGames.push({ title, reason: "Store menu was missing and Epic was not available" });
                  return this.searchNext();
              }
         }
@@ -266,13 +267,13 @@ let gfn = {
 
     if (!addBtn) {
         console.log(`[GFN] ℹ️ Button missing or already owned for "${title}".`);
-        syncedGames.push(title);
+        alreadySyncedGames.push({ title, details: "Add button was not found; assumed already owned/synced" });
         return this.searchNext();
     }
 
     if (addBtn.disabled || addBtn.classList.contains('disabled') || addBtn.getAttribute('aria-disabled') === 'true') {
         console.log(`[GFN] ℹ️ Button is disabled, assuming already owned/synced for "${title}"`);
-        syncedGames.push(title);
+        alreadySyncedGames.push({ title, details: "Add button was disabled; assumed already owned/synced" });
         return this.searchNext();
     }
 
@@ -283,9 +284,9 @@ let gfn = {
     if (stopFlag) return;
 
     if (flowCompleted) {
-      syncedGames.push(title);
+      addedGames.push(title);
     } else {
-      skippedGames.push(title);
+      skippedGames.push({ title, reason: "Ownership flow did not complete" });
     }
     
     setTimeout(() => this.searchNext(), POST_ACTION_NEXT_GAME_DELAY_MS);
@@ -377,10 +378,32 @@ let gfn = {
   reportSummary() {
     console.log("\n[GFN] Summary:");
     console.table({
-      Synced: syncedGames.length,
+      Added: addedGames.length,
+      "Already synced": alreadySyncedGames.length,
       Skipped: skippedGames.length,
-      "Name mismatches": nameMismatches.length
+      "Not found": unmatchedGames.length
     });
+
+    const showDetails = (label, rows) => {
+      if (rows.length === 0) return;
+      console.groupCollapsed(`[GFN] ${label} (${rows.length})`);
+      console.table(rows);
+      console.groupEnd();
+    };
+
+    showDetails("Added", addedGames.map(title => ({ Game: title })));
+    showDetails("Already synced", alreadySyncedGames.map(game => ({
+      Game: game.title,
+      Details: game.details
+    })));
+    showDetails("Skipped", skippedGames.map(game => ({
+      Game: game.title,
+      Reason: game.reason
+    })));
+    showDetails("Not found", unmatchedGames.map(game => ({
+      Game: game.title,
+      Details: game.details
+    })));
   }
 };
 
