@@ -2,17 +2,21 @@ let gameTitles = ['Evil Dead: The Game']; // ← fill this with your list of gam
 
 const DEFAULT_ACTION_DELAY_MS = 4000;
 const SEARCH_DELAY_MS = DEFAULT_ACTION_DELAY_MS;
-const CONFIRM_DELAY_MS = DEFAULT_ACTION_DELAY_MS;
+const POST_ACTION_NEXT_GAME_DELAY_MS = DEFAULT_ACTION_DELAY_MS;
 const PANEL_POLL_INTERVAL_MS = 500;
 const EPIC_CHIP_SWITCH_DELAY_MS = 3500;
 const MENU_OPEN_DELAY_MS = 1000;
 const STORE_SWITCH_SETTLE_DELAY_MS = 2000;
+const POST_OWNERSHIP_SYNC_TIMEOUT_MS = 120000;
+const POST_STORE_SELECTION_TIMEOUT_MS = 30000;
+const POST_CONTINUE_DONE_TIMEOUT_MS = 30000;
 
 let stopFlag = false;
 
-const syncedGames    = [];
-const skippedGames   = [];
-const nameMismatches = [];
+const addedGames = [];
+const alreadySyncedGames = [];
+const skippedGames = [];
+const unmatchedGames = [];
 
 // Helper: robust visibility check for animated elements
 const isVisible = (el) => el && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -124,7 +128,7 @@ let gfn = {
         const epicVariant = match.variants.find(v => v.appStore === "EPIC");
         if (epicVariant.gfn.library.status !== "NOT_OWNED") {
           console.log(`[GFN] ℹ️ "${match.title}" is already owned/synced`);
-          syncedGames.push(match.title);
+          alreadySyncedGames.push({ title: match.title, details: "Already owned/synced" });
           return this.searchNext();
         }
         const idx = items.indexOf(match);
@@ -146,7 +150,7 @@ let gfn = {
 
     if (!targetCard) {
       console.warn(`[GFN] ❌ Could not find a UI card matching "${title}"`);
-      skippedGames.push(title);
+      unmatchedGames.push({ title, details: "No matching game card found" });
       return this.searchNext();
     }
 
@@ -183,7 +187,7 @@ let gfn = {
 
     if (!epicChipEl && !moreBtn) {
         console.error(`[GFN] ❌ Panel didn't open or couldn't find store controls for "${title}"`);
-        skippedGames.push(title);
+        skippedGames.push({ title, reason: "Game panel did not expose store controls" });
         return this.searchNext();
     }
 
@@ -234,12 +238,12 @@ let gfn = {
                      await new Promise(r => setTimeout(r, STORE_SWITCH_SETTLE_DELAY_MS));
                  } else {
                      console.error(`[GFN] ❌ Epic entry missing in sub-menu list`);
-                     skippedGames.push(title);
+                     skippedGames.push({ title, reason: "Epic store option was missing from the submenu" });
                      return this.searchNext();
                  }
              } else {
                  console.error(`[GFN] ❌ "Change game store" menu missing and Epic not found.`);
-                 skippedGames.push(title);
+                 skippedGames.push({ title, reason: "Store menu was missing and Epic was not available" });
                  return this.searchNext();
              }
         }
@@ -263,54 +267,143 @@ let gfn = {
 
     if (!addBtn) {
         console.log(`[GFN] ℹ️ Button missing or already owned for "${title}".`);
-        syncedGames.push(title);
+        alreadySyncedGames.push({ title, details: "Add button was not found; assumed already owned/synced" });
         return this.searchNext();
     }
 
     if (addBtn.disabled || addBtn.classList.contains('disabled') || addBtn.getAttribute('aria-disabled') === 'true') {
         console.log(`[GFN] ℹ️ Button is disabled, assuming already owned/synced for "${title}"`);
-        syncedGames.push(title);
+        alreadySyncedGames.push({ title, details: "Add button was disabled; assumed already owned/synced" });
         return this.searchNext();
     }
 
     addBtn.click();
     console.log(`[GFN] 🟢 Clicked Add/Mark Owned for "${title}"`);
 
-    console.log(`[GFN] ⏳ Waiting for confirmation dialog...`);
-    let confirmBtn = null;
-    
-    // 4. Poll for Confirmation
-    for(let i=0; i<10; i++){
-        if(stopFlag) return;
-        const elements = Array.from(document.querySelectorAll("button, gfn-button, .mat-mdc-button"));
-        confirmBtn = elements.find(b => {
-            if(!isVisible(b)) return false;
-            const text = (b.innerText || b.textContent).toUpperCase().replace(/\s+/g, " ").trim();
-            return ["YES", "CONFIRM", "CONTINUE"].some(k => text.includes(k));
-        });
-        if(confirmBtn) break;
-        await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
-    }
-    
-    if (confirmBtn) {
-      confirmBtn.click();
-      console.log(`[GFN] ✅ Marked as owned: "${title}"`);
-      syncedGames.push(title);
+    const flowCompleted = await this.completePostOwnershipFlow(title);
+    if (stopFlag) return;
+
+    if (flowCompleted) {
+      addedGames.push(title);
     } else {
-      console.warn(`[GFN] ❌ Confirm dialog missing for "${title}"`);
-      skippedGames.push(title);
+      skippedGames.push({ title, reason: "Ownership flow did not complete" });
     }
     
-    setTimeout(() => this.searchNext(), CONFIRM_DELAY_MS);
+    setTimeout(() => this.searchNext(), POST_ACTION_NEXT_GAME_DELAY_MS);
+  },
+
+  async completePostOwnershipFlow(title) {
+    const epicStoreButton = await this.waitForEpicStoreAfterSync(title);
+    if (!epicStoreButton || stopFlag) return false;
+
+    epicStoreButton.click();
+    console.log(`[GFN] ▶️ Selected Epic Games Store for "${title}"`);
+
+    const continueButton = await this.waitForStageFooterButton(
+      "CONTINUE",
+      title,
+      POST_STORE_SELECTION_TIMEOUT_MS
+    );
+    if (!continueButton || stopFlag) return false;
+
+    continueButton.click();
+    console.log(`[GFN] ✅ Clicked Continue for "${title}"`);
+
+    const doneButton = await this.waitForStageFooterButton(
+      "DONE",
+      title,
+      POST_CONTINUE_DONE_TIMEOUT_MS
+    );
+    if (!doneButton || stopFlag) return false;
+
+    doneButton.click();
+    console.log(`[GFN] ✅ Confirmed game addition for "${title}"`);
+    return true;
+  },
+
+  async waitForEpicStoreAfterSync(title) {
+    console.log(`[GFN] ⏳ Waiting for GeForce NOW library sync...`);
+    const deadline = Date.now() + POST_OWNERSHIP_SYNC_TIMEOUT_MS;
+
+    while (Date.now() < deadline) {
+      if (stopFlag) return false;
+
+      const isSyncing = Array.from(document.querySelectorAll(".auto-resync-content__status"))
+        .some(el => isVisible(el) && /syncing steam game library/i.test(el.textContent || ""));
+      const epicStoreButton = Array.from(document.querySelectorAll('button.platform-option[aria-label]'))
+        .find(button =>
+          button.getAttribute("aria-label") === "Epic Games Store" &&
+          isVisible(button) &&
+          !button.disabled &&
+          button.getAttribute("aria-disabled") !== "true"
+        );
+
+      if (epicStoreButton && !isSyncing) {
+        console.log(`[GFN] ✅ Library sync completed; Epic Games Store is available for "${title}"`);
+        return epicStoreButton;
+      }
+
+      await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
+    }
+
+    console.warn(`[GFN] ❌ Timed out waiting for library sync and Epic Games Store for "${title}"`);
+    return null;
+  },
+
+  async waitForStageFooterButton(expectedLabel, title, timeoutMs) {
+    console.log(`[GFN] ⏳ Waiting for ${expectedLabel}...`);
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+      if (stopFlag) return null;
+
+      const targetButton = Array.from(document.querySelectorAll(".stage-layout__footer button"))
+        .find(button => {
+          const label = button.querySelector(".button-label");
+          return isVisible(button) &&
+            label &&
+            label.textContent.trim().toUpperCase() === expectedLabel &&
+            !button.disabled &&
+            button.getAttribute("aria-disabled") !== "true";
+        });
+
+      if (targetButton) return targetButton;
+      await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
+    }
+
+    console.warn(`[GFN] ❌ Timed out waiting for ${expectedLabel} for "${title}"`);
+    return null;
   },
 
   reportSummary() {
     console.log("\n[GFN] Summary:");
     console.table({
-      Synced: syncedGames.length,
+      Added: addedGames.length,
+      "Already synced": alreadySyncedGames.length,
       Skipped: skippedGames.length,
-      "Name mismatches": nameMismatches.length
+      "Not found": unmatchedGames.length
     });
+
+    const showDetails = (label, rows) => {
+      if (rows.length === 0) return;
+      console.groupCollapsed(`[GFN] ${label} (${rows.length})`);
+      console.table(rows);
+      console.groupEnd();
+    };
+
+    showDetails("Added", addedGames.map(title => ({ Game: title })));
+    showDetails("Already synced", alreadySyncedGames.map(game => ({
+      Game: game.title,
+      Details: game.details
+    })));
+    showDetails("Skipped", skippedGames.map(game => ({
+      Game: game.title,
+      Reason: game.reason
+    })));
+    showDetails("Not found", unmatchedGames.map(game => ({
+      Game: game.title,
+      Details: game.details
+    })));
   }
 };
 
