@@ -61,23 +61,21 @@ This project automates the process of syncing your **Epic Games Store library** 
 
 3. Open Developer Console (`F12` → **Console** tab).
 
-4. Paste this first (replace with your list):
+4. Replace the first line of `main.js` with your game list:
 
    ```js
-   const gameTitles = [
+   let gameTitles = [
      "Fortnite",
      "Alan Wake Remastered",
      "Control"
    ];
    ```
 
-5. Then paste and run the contents of `main.js`.
+5. Paste and run the contents of `main.js`.
 
-6. Finally, start the script:
+   The script will navigate to the All Games page, select the Epic Games Store filter, load and verify the full catalog, and then classify your titles before syncing. You can start from any GeForce NOW page. Keep the tab open while it loads. If it cannot confirm the filtered catalog is complete, it stops without treating missing titles as unavailable.
 
-   ```js
-   gfn.run();
-   ```
+   The script starts automatically when pasted.
 
 ---
 
