@@ -179,7 +179,7 @@ let gfn = {
         epicChipEl = possibleElements.find(c => /epic/i.test(c.textContent) && isVisible(c) && !c.classList.contains('more-actions-button'));
         
         moreBtn = document.querySelector("gfn-game-details-actions button.more-actions-button") || 
-                  possibleElements.find(b => ["⋮", "MORE", "ACTIONS"].some(k => (b.innerText || b.textContent).toUpperCase().includes(k)) && isVisible(b));
+                  possibleElements.find(b => ["⋮", "MORE", "ACTIONS", "ALTRO", "AZIONI"].some(k => (b.innerText || b.textContent).toUpperCase().includes(k)) && isVisible(b));
         
         if (epicChipEl || moreBtn) break;
         await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
@@ -220,7 +220,7 @@ let gfn = {
              await new Promise(r => setTimeout(r, STORE_SWITCH_SETTLE_DELAY_MS));
         } else {
              // Scenario B: We have to click "Change game store" first
-             const changeItem = menus.find(b => /(change|switch).*(store|platform)/i.test((b.innerText || b.textContent)) && isVisible(b));
+             const changeItem = menus.find(b => /(change|switch|cambia|modifica).*(store|platform|negozio|piattaforma)/i.test((b.innerText || b.textContent)) && isVisible(b));
              
              if (changeItem) {
                  const clickableChange = changeItem.closest('button, [role="menuitem"]') || changeItem;
@@ -259,7 +259,7 @@ let gfn = {
         addBtn = elements.find(b => {
             if (!isVisible(b)) return false;
             const text = (b.innerText || b.textContent).toUpperCase().replace(/\s+/g, " ").trim();
-            return ["MARK AS OWNED", "GET", "+ MARK AS OWNED", "ADD TO LIBRARY"].some(k => text.includes(k));
+            return ["MARK AS OWNED", "GET", "+ MARK AS OWNED", "ADD TO LIBRARY", "SEGNA COME POSSEDUTO", "OTTIENI", "AGGIUNGI ALLA LIBRERIA"].some(k => text.includes(k));
         });
         if (addBtn) break;
         await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
@@ -300,7 +300,7 @@ let gfn = {
     console.log(`[GFN] ▶️ Selected Epic Games Store for "${title}"`);
 
     const continueButton = await this.waitForStageFooterButton(
-      "CONTINUE",
+      ["CONTINUE", "CONTINUA"],
       title,
       POST_STORE_SELECTION_TIMEOUT_MS
     );
@@ -310,7 +310,7 @@ let gfn = {
     console.log(`[GFN] ✅ Clicked Continue for "${title}"`);
 
     const doneButton = await this.waitForStageFooterButton(
-      "DONE",
+      ["DONE", "FINE", "FATTO"],
       title,
       POST_CONTINUE_DONE_TIMEOUT_MS
     );
@@ -329,7 +329,7 @@ let gfn = {
       if (stopFlag) return false;
 
       const isSyncing = Array.from(document.querySelectorAll(".auto-resync-content__status"))
-        .some(el => isVisible(el) && /syncing steam game library/i.test(el.textContent || ""));
+        .some(el => isVisible(el) && /syncing steam game library|sincronizzazione (in corso|della libreria)/i.test(el.textContent || ""));
       const epicStoreButton = Array.from(document.querySelectorAll('button.platform-option[aria-label]'))
         .find(button =>
           button.getAttribute("aria-label") === "Epic Games Store" &&
@@ -350,8 +350,9 @@ let gfn = {
     return null;
   },
 
-  async waitForStageFooterButton(expectedLabel, title, timeoutMs) {
-    console.log(`[GFN] ⏳ Waiting for ${expectedLabel}...`);
+  async waitForStageFooterButton(expectedLabels, title, timeoutMs) {
+    const names = expectedLabels.join(" / ");
+    console.log(`[GFN] ⏳ Waiting for ${names}...`);
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
@@ -362,7 +363,7 @@ let gfn = {
           const label = button.querySelector(".button-label");
           return isVisible(button) &&
             label &&
-            label.textContent.trim().toUpperCase() === expectedLabel &&
+            expectedLabels.includes(label.textContent.trim().toUpperCase()) &&
             !button.disabled &&
             button.getAttribute("aria-disabled") !== "true";
         });
@@ -371,7 +372,7 @@ let gfn = {
       await new Promise(r => setTimeout(r, PANEL_POLL_INTERVAL_MS));
     }
 
-    console.warn(`[GFN] ❌ Timed out waiting for ${expectedLabel} for "${title}"`);
+    console.warn(`[GFN] ❌ Timed out waiting for ${names} for "${title}"`);
     return null;
   },
 
